@@ -440,6 +440,9 @@ class StateMachineEngine:
         """Execute the state machine with given initial context"""
         if not self.config:
             raise RuntimeError("No configuration loaded. Call load_config() first.")
+        if self._shut_down:
+            # stop() ran before this task's first turn and already cleaned up.
+            return
 
         try:
             self._loop = asyncio.get_running_loop()

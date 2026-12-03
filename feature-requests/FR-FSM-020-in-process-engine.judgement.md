@@ -32,13 +32,13 @@ amendments A-5 to A-8 below, made during PR #3 review.
 - A-8 (review 2, P3) `post_threadsafe()` raises `RuntimeError` unless
   `execute_state_machine()` is running (before start, after terminal
   state, after `stop()`).
-- A-9 (review 3) A decoder `RecursionError` is a malformed datagram
+- A-9 (review 3, 5) A decoder `RecursionError` or `ValueError` is a malformed datagram
   (A-6); `stop()` after the loop exited does not run cleanup again (A-1).
 - A-10 (review 4) Context setup in `execute_state_machine()` runs inside
   the cleanup guard (A-1, A-8).
 - Declined by the owner (review 4 P1): pinning the release tag to a
   given merge SHA. SHA/version pinning has created hard-to-trace
-  dependencies and is blacklisted (forbid-terms hook); not to be
+  dependencies and is blacklisted (forbid-terms hook, separate PR); not to be
   re-raised.
 - Approved by the owner (review 3 P3): `scripts/tag-release.sh` as is.
 - Documented, not changed: inbox before socket (a constant post stream
@@ -47,7 +47,7 @@ amendments A-5 to A-8 below, made during PR #3 review.
 ## Gates
 
 - GATE-1 Each behaviour has a failing test committed before its fix
-  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`, `90ce7ef`).
+  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`, `90ce7ef`, `b871854`).
 - GATE-2 Existing suite passes with no edits to existing tests (AC-07).
 - GATE-3 The README "Embedding the Engine" example runs as written.
 - GATE-4 (post-merge) `scripts/tag-release.sh` tags `v1.1.0` on

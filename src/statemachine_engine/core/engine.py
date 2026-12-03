@@ -360,7 +360,7 @@ class StateMachineEngine:
 
         try:
             event = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
+        except (ValueError, RecursionError) as e:
             logger.error(f"[{self.machine_name}] Invalid JSON in control event: {e}")
             return None
         if not isinstance(event, dict):

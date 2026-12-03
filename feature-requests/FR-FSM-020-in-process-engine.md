@@ -97,8 +97,8 @@ engine.post_threadsafe("transcribed", {"text": "..."})  # from any thread (SDK c
 ```
 
 - The event dict has the wire shape `{"type": ..., "payload": ...}`.
-- `payload` must be a `dict` (default `{}`); anything else raises
-  `TypeError` at the call. The JSON-string auto-parse is a wire-format
+- `payload` must be a `dict`; omitting it means `{}`. Anything else,
+  including `None`, raises `TypeError` at the call. The JSON-string auto-parse is a wire-format
   concern and stays in `_receive_socket_event` only (normalize at the
   boundary).
 - The inbox is an `asyncio.Queue` created in `__init__` (no loop binding
@@ -120,7 +120,9 @@ FR-FSM-019 measurements). Keeping this identical is what makes Phase 2
 a behaviour-neutral move for csap; the latency gain belongs to Phase 3.
 
 Ordering between the two sources when both are enabled is: inbox first.
-This is documented, not promised to be FIFO across sources.
+This is documented, not promised to be FIFO across sources. A constant
+stream of posts delays socket events. Events still queued when the loop
+stops are not processed.
 
 ### 4. Optional control socket
 
@@ -237,8 +239,9 @@ Recorded so the csap FR can cite it; implemented in the csap repo.
   supervisor respawns the slot. Note: a failing *action* does not end
   the task, because `_execute_pluggable_action` converts action
   exceptions into an `error` event; the test must use an exception that
-  escapes the loop (e.g. patched `process_event`) and a terminal-state
-  path.
+  escapes the loop (e.g. `process_event` patched to fail on the startup
+  `start` event; failures during posted or socket dispatch are caught
+  and logged) and a terminal-state path.
 
 ## Alternatives Considered
 

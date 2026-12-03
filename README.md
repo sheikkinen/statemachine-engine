@@ -887,34 +887,51 @@ Posted events go through the same dispatch as datagrams (`event_data`,
 `context_map`, activity log), one event per loop iteration, ahead of socket
 events.
 
+```yaml
+# embedded.yaml
+initial_state: waiting
+events: [new_job]
+transitions:
+  - from: waiting
+    to: completed
+    event: new_job
+```
+
 ```python
 import asyncio
+
 from statemachine_engine.core.engine import StateMachineEngine
+
 
 async def main():
     engine = StateMachineEngine(
-        machine_name="worker",
-        control_socket=False,              # no /tmp/statemachine-control-*.sock
-        services={"bridge": my_bridge},    # actions read context["services"]
+        machine_name="embedded",
+        control_socket=False,  # no /tmp/statemachine-control-*.sock
+        services={"greeting": "hello"},  # actions read context["services"]
     )
-    await engine.load_config("config/worker.yaml")
-    task = asyncio.create_task(engine.execute_state_machine())
+    await engine.load_config("embedded.yaml")
+    engine.post("new_job", {"job_id": "42"})  # handled on the first loop pass
+    await engine.execute_state_machine()  # returns on the terminal state
+    print(engine.current_state, engine.context["event_data"])
+    # completed {'type': 'new_job', 'payload': {'job_id': '42'}}
 
-    engine.post("new_job", {"job_id": "42"})             # on the engine's loop
-    # engine.post_threadsafe("new_job", {...})           # from another thread
-
-    await engine.stop()
-    await task
 
 asyncio.run(main())
 ```
 
-- `payload` must be a `dict`; `post_threadsafe()` raises `RuntimeError`
-  before `execute_state_machine()` has started.
+- `post()` may be called before or after `execute_state_machine()` starts.
+  `post_threadsafe()` (for other threads, e.g. SDK callbacks) works once it
+  has started and raises `RuntimeError` before.
+- `payload` must be a `dict`; omit it for an empty payload. Anything else,
+  including `None`, raises `TypeError`.
+- Posted events are taken before socket events, one per loop pass, so a
+  constant stream of posts delays socket events.
 - `control_socket=True` (the default) keeps the socket, so the CLI and
   `send_event` work as before.
-- `stop()` ends the loop; cleanup (control socket, timeout tasks) runs on
-  stop, terminal state, or an exception.
+- A long-running host calls `await engine.stop()` and then awaits the
+  `execute_state_machine()` task. Events still queued at that point are not
+  processed. Cleanup (control socket, timeout tasks) runs on stop, terminal
+  state, or an exception.
 
 ## Multi-Machine Setup
 

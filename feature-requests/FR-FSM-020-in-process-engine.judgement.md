@@ -37,7 +37,10 @@ amendments A-5 to A-8 below, made during PR #3 review.
 - A-10 (review 4) Context setup in `execute_state_machine()` runs inside
   the cleanup guard (A-1, A-8).
 - Declined by the owner (review 4 P1): pinning the release tag to a
-  given merge SHA. Out of FR scope; not to be re-raised in this PR.
+  given merge SHA. SHA/version pinning has created hard-to-trace
+  dependencies and is blacklisted (forbid-terms hook); not to be
+  re-raised.
+- Approved by the owner (review 3 P3): `scripts/tag-release.sh` as is.
 - Documented, not changed: inbox before socket (a constant post stream
   delays socket events); events still queued at loop exit are not processed.
 

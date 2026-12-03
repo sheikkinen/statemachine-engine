@@ -1,0 +1,261 @@
+"""
+FR-FSM-020: in-process engine - post events without a control socket.
+
+A host runs StateMachineEngine as an asyncio task and delivers events with
+engine.post() / engine.post_threadsafe(). Posted events take the same
+dispatch path as control-socket datagrams, one event per loop iteration.
+"""
+
+import asyncio
+import json
+import socket
+import threading
+import uuid
+from pathlib import Path
+
+import pytest
+import yaml
+
+import statemachine_engine.core.engine as engine_module
+from statemachine_engine.core.engine import StateMachineEngine
+
+MACHINE = "fr020"
+
+CONFIG = {
+    "metadata": {"name": "fr020"},
+    "initial_state": "waiting",
+    "events": {
+        "go": {"context_map": {"user_text": "payload.text"}},
+        "next": {},
+        "finish": {},
+    },
+    "transitions": [
+        {"from": "waiting", "to": "running", "event": "go"},
+        {"from": "waiting", "to": "completed", "event": "timeout(30)"},
+        {"from": "running", "to": "running2", "event": "next"},
+        {"from": "running2", "to": "completed", "event": "finish"},
+    ],
+    "actions": {},
+}
+
+
+def _socket_path(eng: StateMachineEngine) -> Path:
+    return Path(f"{eng.control_socket_prefix}-{MACHINE}.sock")
+
+
+async def _make_engine(tmp_path, config=None, **kwargs) -> StateMachineEngine:
+    cfg = tmp_path / "machine.yaml"
+    cfg.write_text(yaml.safe_dump(config or CONFIG))
+    # AF_UNIX paths are length-limited; pytest's tmp_path is too long on macOS.
+    prefix = f"/tmp/fr020-{uuid.uuid4().hex[:8]}"
+    eng = StateMachineEngine(
+        machine_name=MACHINE, control_socket_prefix=prefix, **kwargs
+    )
+    await eng.load_config(str(cfg))
+    return eng
+
+
+async def _run_ticks(eng, monkeypatch, ticks: int) -> list[str]:
+    """Run the main loop for at most `ticks` iterations; return state per tick."""
+    states: list[str] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(_duration):
+        states.append(eng.current_state)
+        if len(states) >= ticks:
+            eng.is_running = False
+        await real_sleep(0)
+
+    monkeypatch.setattr(engine_module.asyncio, "sleep", fake_sleep)
+    await eng.execute_state_machine({})
+    return states
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["socket", "post"])
+async def test_posted_and_datagram_events_dispatch_identically(
+    tmp_path, monkeypatch, source
+):
+    """AC-01: same transition, event_data, context_map and activity_log."""
+    eng = await _make_engine(tmp_path)
+    emitted: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        eng, "_emit_realtime_event", lambda t, p: emitted.append((t, p))
+    )
+    event = {"type": "go", "payload": {"text": "hi"}}
+    if source == "socket":
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        client.sendto(json.dumps(event).encode("utf-8"), str(_socket_path(eng)))
+        client.close()
+    else:
+        eng.post("go", {"text": "hi"})
+
+    states = await _run_ticks(eng, monkeypatch, 1)
+
+    assert states == ["running"]
+    assert eng.context["event_data"] == event
+    assert eng.context["user_text"] == "hi"
+    assert (
+        "activity_log",
+        {
+            "message": "📥 Received go",
+            "level": "info",
+            "type": "go",
+            "payload_keys": ["text"],
+        },
+    ) in emitted
+
+
+@pytest.mark.asyncio
+async def test_posted_events_processed_in_order_one_per_iteration(
+    tmp_path, monkeypatch
+):
+    """AC-02"""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    eng.post("go", {"text": "a"})
+    eng.post("next")
+
+    states = await _run_ticks(eng, monkeypatch, 2)
+
+    assert states == ["running", "running2"]
+
+
+@pytest.mark.asyncio
+async def test_post_rejects_non_dict_payload(tmp_path):
+    """AC-03: the JSON-string auto-parse is wire-only."""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    with pytest.raises(TypeError):
+        eng.post("go", '{"text": "hi"}')
+
+
+def test_post_threadsafe_before_start_raises():
+    """AC-03"""
+    eng = StateMachineEngine(machine_name=MACHINE, control_socket=False)
+    with pytest.raises(RuntimeError):
+        eng.post_threadsafe("go", {"text": "hi"})
+
+
+@pytest.mark.asyncio
+async def test_post_threadsafe_from_other_thread_delivers(tmp_path, monkeypatch):
+    """AC-03"""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    real_sleep = asyncio.sleep
+    ticks = 0
+
+    async def fake_sleep(_duration):
+        nonlocal ticks
+        ticks += 1
+        if ticks == 1:
+            t = threading.Thread(
+                target=eng.post_threadsafe, args=("go", {"text": "t"})
+            )
+            t.start()
+            t.join()
+        if eng.current_state == "running" or ticks > 20:
+            eng.is_running = False
+        await real_sleep(0)
+
+    monkeypatch.setattr(engine_module.asyncio, "sleep", fake_sleep)
+    await eng.execute_state_machine({})
+
+    assert eng.current_state == "running"
+    assert eng.context["user_text"] == "t"
+
+
+@pytest.mark.asyncio
+async def test_without_control_socket_runs_to_terminal_state_on_post(
+    tmp_path, monkeypatch
+):
+    """AC-04"""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    assert eng.control_socket is None
+    assert not _socket_path(eng).exists()
+
+    eng.post("go", {"text": "a"})
+    eng.post("next")
+    eng.post("finish")
+    await _run_ticks(eng, monkeypatch, 10)
+
+    assert eng.current_state == "completed"
+
+
+PROBE_ACTION = """
+from statemachine_engine.actions.base import BaseAction
+
+class ProbeAction(BaseAction):
+    async def execute(self, context):
+        context["seen_services"] = context.get("services", "ABSENT")
+        return None
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("services", [{"bridge": object()}, None])
+async def test_services_visible_to_pluggable_action(
+    tmp_path, monkeypatch, services
+):
+    """AC-05"""
+    actions_dir = tmp_path / "actions"
+    actions_dir.mkdir()
+    (actions_dir / "probe_action.py").write_text(PROBE_ACTION)
+    config = {**CONFIG, "actions": {"running": [{"type": "probe"}]}}
+    eng = await _make_engine(
+        tmp_path,
+        config=config,
+        control_socket=False,
+        actions_root=str(actions_dir),
+        services=services,
+    )
+    eng.post("go", {"text": "a"})
+
+    await _run_ticks(eng, monkeypatch, 1)
+
+    if services is None:
+        assert eng.context["seen_services"] == "ABSENT"
+        assert "services" not in eng.context
+    else:
+        assert eng.context["seen_services"] is services
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_loop_and_cleans_up_idempotently(tmp_path):
+    """AC-06"""
+    eng = await _make_engine(tmp_path)
+    assert _socket_path(eng).exists()
+    task = asyncio.create_task(eng.execute_state_machine({}))
+    await asyncio.sleep(0.1)
+    timeout_task = eng.timeout_tasks["timeout(30)"]
+
+    await eng.stop()
+    await asyncio.wait_for(task, timeout=2)
+    await eng.stop()
+
+    assert timeout_task.cancelled()
+    assert not _socket_path(eng).exists()
+
+
+@pytest.mark.asyncio
+async def test_loop_exception_still_cleans_up(tmp_path, monkeypatch):
+    """AC-06: exit path runs in a finally."""
+    eng = await _make_engine(tmp_path)
+
+    async def boom():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(eng, "_execute_state_actions", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        await eng.execute_state_machine({})
+
+    assert eng.timeout_tasks == {}
+    assert not _socket_path(eng).exists()
+
+
+@pytest.mark.asyncio
+async def test_stop_before_start_removes_control_socket(tmp_path):
+    """AC-06"""
+    eng = await _make_engine(tmp_path)
+    assert _socket_path(eng).exists()
+
+    await eng.stop()
+
+    assert not _socket_path(eng).exists()

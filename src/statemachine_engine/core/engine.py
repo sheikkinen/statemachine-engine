@@ -441,13 +441,11 @@ class StateMachineEngine:
         if not self.config:
             raise RuntimeError("No configuration loaded. Call load_config() first.")
 
-        self._loop = asyncio.get_running_loop()
-        self.context = initial_context or {}
-
-        # Add machine name to context for actions to use
-        self.context["machine_name"] = self.machine_name
-
         try:
+            self._loop = asyncio.get_running_loop()
+            self.context = initial_context or {}
+            # Add machine name to context for actions to use
+            self.context["machine_name"] = self.machine_name
             await self._run_loop()
         finally:
             self._loop = None

@@ -32,15 +32,18 @@ amendments A-5 to A-8 below, made during PR #3 review.
 - A-8 (review 2, P3) `post_threadsafe()` raises `RuntimeError` unless
   `execute_state_machine()` is running (before start, after terminal
   state, after `stop()`).
+- A-9 (review 3) A decoder `RecursionError` is a malformed datagram
+  (A-6); `stop()` after the loop exited does not run cleanup again (A-1).
 - Documented, not changed: inbox before socket (a constant post stream
   delays socket events); events still queued at loop exit are not processed.
 
 ## Gates
 
 - GATE-1 Each behaviour has a failing test committed before its fix
-  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`).
+  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`).
 - GATE-2 Existing suite passes with no edits to existing tests (AC-07).
 - GATE-3 The README "Embedding the Engine" example runs as written.
-- GATE-4 (post-merge) Tag `v1.1.0` on the merge commit; the release
+- GATE-4 (post-merge) `scripts/tag-release.sh` tags `v1.1.0` on the
+  merge commit (review round 3 P3); the release
   workflow publishes to PyPI; AC-08 is checked only after the PyPI
   artifact exists.

@@ -1,0 +1,16 @@
+# MANIFEST — outsider-view skill bundle provenance
+skill: outsider-view
+lineage:
+  source_repo: sheikkinen/yamlgraph
+  source_ref: 66620f0c   # yamlgraph origin/main at copy, 2026-12-03
+  copied_paths:
+    - .github/skills/outsider-view/
+    - scripts/outsider.sh
+  not_copied:
+    - tests (yamlgraph unit tests for the wrappers)
+local_adaptations:
+  - model gpt-6.1-sol -> gpt-6.2-sol (same pin as csap)
+  - default repo -> sheikkinen/statemachine-engine (scripts/outsider.sh GH_REPO, SKILL.md query)
+  - scripts/outsider.sh honours YAMLGRAPH_BIN, like scripts/review.sh
+  - adapters/prompts/outsider.yaml section-3 format states the curly-quote item
+    format the parser requires (same fix csap applied after its copy)

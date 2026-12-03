@@ -31,3 +31,5 @@ data/
 *.pid
 
 .package-lock.json
+# review/outsider skill artifacts
+tmp/

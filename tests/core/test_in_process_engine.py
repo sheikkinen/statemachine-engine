@@ -288,6 +288,32 @@ async def test_startup_context_exception_still_cleans_up(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_stop_before_first_turn_does_not_start_machine(tmp_path, monkeypatch):
+    """Review round 6 P1: a pre-start stop wins over a scheduled task."""
+    config = {
+        "initial_state": "waiting",
+        "events": {"start": {}},
+        "transitions": [{"from": "waiting", "to": "completed", "event": "start"}],
+        "actions": {},
+    }
+    eng = await _make_engine(tmp_path, config)
+    calls = []
+    real_cleanup = eng._cleanup_sockets
+
+    def counting_cleanup():
+        calls.append(1)
+        real_cleanup()
+
+    monkeypatch.setattr(eng, "_cleanup_sockets", counting_cleanup)
+    task = asyncio.create_task(eng.execute_state_machine({}))
+    await eng.stop()
+    await asyncio.wait_for(task, timeout=2)
+
+    assert eng.current_state == "waiting"
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_stop_before_start_removes_control_socket(tmp_path):
     """AC-06"""
     eng = await _make_engine(tmp_path)

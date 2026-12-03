@@ -120,14 +120,6 @@ async def test_posted_events_processed_in_order_one_per_iteration(
     assert states == ["running", "running2"]
 
 
-@pytest.mark.asyncio
-async def test_post_rejects_non_dict_payload(tmp_path):
-    """AC-03: the JSON-string auto-parse is wire-only."""
-    eng = await _make_engine(tmp_path, control_socket=False)
-    with pytest.raises(TypeError):
-        eng.post("go", '{"text": "hi"}')
-
-
 def test_post_threadsafe_before_start_raises():
     """AC-03"""
     eng = StateMachineEngine(machine_name=MACHINE, control_socket=False)
@@ -262,3 +254,44 @@ async def test_stop_before_start_removes_control_socket(tmp_path):
     await eng.stop()
 
     assert not _socket_path(eng).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "datagram", [b"[1, 2]", b"\xff\xfe", b'"just a string"'], ids=["list", "utf8", "str"]
+)
+async def test_malformed_datagram_is_dropped_and_next_event_handled(
+    tmp_path, monkeypatch, datagram
+):
+    """Review P1: receive boundary logs and continues, as before the split."""
+    eng = await _make_engine(tmp_path)
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    client.sendto(datagram, str(_socket_path(eng)))
+    client.sendto(
+        json.dumps({"type": "go", "payload": {"text": "ok"}}).encode("utf-8"),
+        str(_socket_path(eng)),
+    )
+    client.close()
+
+    states = await _run_ticks(eng, monkeypatch, 2)
+
+    assert states == ["waiting", "running"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [None, "x", ["a"]], ids=["none", "str", "list"])
+async def test_post_rejects_explicit_non_dict_payload(tmp_path, payload):
+    """Review P3: only omission means an empty payload."""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    with pytest.raises(TypeError):
+        eng.post("go", payload)
+
+
+@pytest.mark.asyncio
+async def test_post_without_payload_sends_empty_dict(tmp_path, monkeypatch):
+    eng = await _make_engine(tmp_path, control_socket=False)
+    eng.post("go")
+
+    await _run_ticks(eng, monkeypatch, 1)
+
+    assert eng.context["event_data"] == {"type": "go", "payload": {}}

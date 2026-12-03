@@ -879,6 +879,43 @@ actions:
 Without `context_map`, `user_utterance` would be lost after any `speak_done` event
 overwrites `event_data`.
 
+## Embedding the Engine
+
+A host application can run the engine as an asyncio task in its own process
+and deliver events with a method call instead of a control-socket datagram.
+Posted events go through the same dispatch as datagrams (`event_data`,
+`context_map`, activity log), one event per loop iteration, ahead of socket
+events.
+
+```python
+import asyncio
+from statemachine_engine.core.engine import StateMachineEngine
+
+async def main():
+    engine = StateMachineEngine(
+        machine_name="worker",
+        control_socket=False,              # no /tmp/statemachine-control-*.sock
+        services={"bridge": my_bridge},    # actions read context["services"]
+    )
+    await engine.load_config("config/worker.yaml")
+    task = asyncio.create_task(engine.execute_state_machine())
+
+    engine.post("new_job", {"job_id": "42"})             # on the engine's loop
+    # engine.post_threadsafe("new_job", {...})           # from another thread
+
+    await engine.stop()
+    await task
+
+asyncio.run(main())
+```
+
+- `payload` must be a `dict`; `post_threadsafe()` raises `RuntimeError`
+  before `execute_state_machine()` has started.
+- `control_socket=True` (the default) keeps the socket, so the CLI and
+  `send_event` work as before.
+- `stop()` ends the loop; cleanup (control socket, timeout tasks) runs on
+  stop, terminal state, or an exception.
+
 ## Multi-Machine Setup
 
 State machines can communicate via events:

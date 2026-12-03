@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- **FR-FSM-020 In-process engine: post events without a control socket**
+  - `engine.post(event_type, payload)` and `engine.post_threadsafe(...)`
+    deliver events through the same dispatch path as control-socket
+    datagrams, one per loop iteration, inbox first.
+  - `StateMachineEngine(control_socket=False)` runs without creating a
+    control socket; `services={...}` is exposed to pluggable actions as
+    `context["services"]`.
+  - `await engine.stop()` ends the loop. The exit path now runs in a
+    `finally`, so the control socket and timeout tasks are cleaned up on
+    stop, terminal state, and loop exceptions.
+  - Tests in `tests/core/test_in_process_engine.py`; README "Embedding the Engine".
+
 ## [1.0.91] - 2026-09-04
 
 ### Fixed

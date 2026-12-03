@@ -2,7 +2,7 @@
 
 **Priority:** MEDIUM
 **Type:** Enhancement
-**Status:** Judged 2026-12-03 (scope frozen; Phase 1 ready to implement)
+**Status:** Phase 1 implemented (1.1.0, PR pending); Phase 2 in csap
 **Effort:** Phase 1 (this repo) 1–2 days; Phase 2 (csap consumer) 3–5 days plus verification
 **Requested:** 2026-12-03
 
@@ -195,24 +195,24 @@ Recorded so the csap FR can cite it; implemented in the csap repo.
 
 ### Phase 1 (this repo, TDD: each test committed RED first)
 
-- [ ] AC-01: A posted event and the same event sent as a datagram produce
+- [x] AC-01: A posted event and the same event sent as a datagram produce
   the same transition, the same `context["event_data"]`, the same
   `context_map` promotion and the same `activity_log` realtime emit
   (one parametrized test over both sources).
-- [ ] AC-02: Two posted events are processed in post order, one per loop
+- [x] AC-02: Two posted events are processed in post order, one per loop
   iteration.
-- [ ] AC-03: `post_threadsafe` from a non-loop thread delivers the event;
+- [x] AC-03: `post_threadsafe` from a non-loop thread delivers the event;
   calling it before `execute_state_machine()` starts raises
   `RuntimeError`; `post` with a non-dict payload raises `TypeError`.
-- [ ] AC-04: With `control_socket=False` no socket file is created and
+- [x] AC-04: With `control_socket=False` no socket file is created and
   the machine runs to a terminal state driven only by `post`.
-- [ ] AC-05: `context["services"]` is visible to a pluggable action and
+- [x] AC-05: `context["services"]` is visible to a pluggable action and
   is absent when no services were given.
-- [ ] AC-06: `stop()` ends the loop, cancels timeout tasks, removes the
+- [x] AC-06: `stop()` ends the loop, cancels timeout tasks, removes the
   control socket file when one exists, and is idempotent. The same
   cleanup runs when the loop raises (try/finally) and when `stop()` is
   called before the loop started.
-- [ ] AC-07: Existing suite passes unchanged; the `statemachine` CLI
+- [x] AC-07: Existing suite passes unchanged; the `statemachine` CLI
   needs no new flags and behaves as before.
 - [ ] AC-08: README gains an "Embedding the engine" section with a
   minimal host example; CHANGELOG entry; released as 1.1.0 on PyPI.

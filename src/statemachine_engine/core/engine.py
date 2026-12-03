@@ -148,6 +148,7 @@ class StateMachineEngine:
         # FR-FSM-020: in-process inbox for post()/post_threadsafe()
         self._inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._shut_down = False
         self.is_running = True
         self.propagation_count = 0  # Track frequency of job context propagation
         self.timeout_tasks: dict[
@@ -321,9 +322,10 @@ class StateMachineEngine:
     async def stop(self) -> None:
         """Stop the main loop; the exit path in execute_state_machine() cleans up."""
         self.is_running = False
-        if self._loop is None:
-            # Loop not running: nothing else will release the control socket.
+        if self._loop is None and not self._shut_down:
+            # Loop never ran: nothing else will release the control socket.
             self._cleanup_sockets()
+            self._shut_down = True
 
     async def _check_control_socket(self) -> None:
         """Receive and dispatch at most one control-socket event."""
@@ -358,7 +360,7 @@ class StateMachineEngine:
 
         try:
             event = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
             logger.error(f"[{self.machine_name}] Invalid JSON in control event: {e}")
             return None
         if not isinstance(event, dict):
@@ -449,6 +451,7 @@ class StateMachineEngine:
             await self._run_loop()
         finally:
             self._loop = None
+            self._shut_down = True
             self._cleanup_sockets()
             self._delete_machine_state()
 

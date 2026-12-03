@@ -60,7 +60,10 @@ async def _run_ticks(eng, monkeypatch, ticks: int) -> list[str]:
     states: list[str] = []
     real_sleep = asyncio.sleep
 
-    async def fake_sleep(_duration):
+    async def fake_sleep(duration):
+        # Timeout tasks share asyncio.sleep; only loop ticks are counted.
+        if duration not in (0.05, 0.5):
+            return await real_sleep(duration)
         states.append(eng.current_state)
         if len(states) >= ticks:
             eng.is_running = False

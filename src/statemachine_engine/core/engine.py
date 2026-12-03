@@ -42,6 +42,9 @@ from ..utils.interpolation import interpolate_config, interpolate_value
 
 logger = logging.getLogger(__name__)
 
+# FR-FSM-020: distinguishes an omitted payload from an explicit None.
+_NO_PAYLOAD: Any = object()
+
 
 class EventSocketManager:
     """Manages Unix socket connection for real-time event emission"""
@@ -285,7 +288,7 @@ class StateMachineEngine:
             logger.error(f"[{self.machine_name}] Failed to create control socket: {e}")
             self.control_socket = None
 
-    def post(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    def post(self, event_type: str, payload: dict[str, Any] = _NO_PAYLOAD) -> None:
         """Queue an event from the engine's own event loop (FR-FSM-020).
 
         Posted events are dispatched exactly like control-socket datagrams,
@@ -294,7 +297,7 @@ class StateMachineEngine:
         self._inbox.put_nowait(self._make_event(event_type, payload))
 
     def post_threadsafe(
-        self, event_type: str, payload: dict[str, Any] | None = None
+        self, event_type: str, payload: dict[str, Any] = _NO_PAYLOAD
     ) -> None:
         """Queue an event from any thread once execute_state_machine() runs."""
         if self._loop is None:
@@ -305,8 +308,9 @@ class StateMachineEngine:
         self._loop.call_soon_threadsafe(self._inbox.put_nowait, event)
 
     @staticmethod
-    def _make_event(event_type: str, payload: dict[str, Any] | None) -> dict:
-        payload = {} if payload is None else payload
+    def _make_event(event_type: str, payload: Any) -> dict:
+        if payload is _NO_PAYLOAD:
+            payload = {}
         if not isinstance(payload, dict):
             raise TypeError(
                 f"event payload must be a dict, got {type(payload).__name__}"
@@ -334,7 +338,10 @@ class StateMachineEngine:
             await self._check_control_socket()
 
     def _receive_socket_event(self) -> dict | None:
-        """Non-blocking read of one control-socket datagram."""
+        """Non-blocking read of one control-socket datagram.
+
+        Malformed input is logged and dropped; the loop keeps polling.
+        """
         if not self.control_socket:
             return None
 
@@ -350,8 +357,14 @@ class StateMachineEngine:
 
         try:
             event = json.loads(data.decode("utf-8"))
-        except json.JSONDecodeError as e:
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
             logger.error(f"[{self.machine_name}] Invalid JSON in control event: {e}")
+            return None
+        if not isinstance(event, dict):
+            logger.error(
+                f"[{self.machine_name}] Control event is not a JSON object: "
+                f"{type(event).__name__}"
+            )
             return None
 
         event_type = event.get("type", "unknown")
@@ -362,8 +375,7 @@ class StateMachineEngine:
             try:
                 event["payload"] = json.loads(event_payload)
                 logger.debug(
-                    f"[{self.machine_name}] 📦 Parsed JSON payload: "
-                    f"{len(event['payload'])} fields"
+                    f"[{self.machine_name}] 📦 Parsed JSON payload for {event_type}"
                 )
             except json.JSONDecodeError as e:
                 logger.warning(

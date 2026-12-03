@@ -301,8 +301,8 @@ async def test_stop_before_start_removes_control_socket(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "datagram",
-    [b"[1, 2]", b"\xff\xfe", b'"just a string"', b"[[]]"],
-    ids=["list", "utf8", "str", "decoder-recursion"],
+    [b"[1, 2]", b"\xff\xfe", b'"just a string"', b"[[]]", b"[[[]]]"],
+    ids=["list", "utf8", "str", "decoder-recursion", "decoder-value"],
 )
 async def test_malformed_datagram_is_dropped_and_next_event_handled(
     tmp_path, monkeypatch, caplog, datagram
@@ -312,10 +312,12 @@ async def test_malformed_datagram_is_dropped_and_next_event_handled(
     real_loads = json.loads
 
     def loads(text, *args, **kwargs):
-        # Deep nesting raises RecursionError, but macOS caps datagrams below
-        # the decoder's depth limit, so the decoder failure is simulated.
+        # Deep nesting (RecursionError) and an int digit cap (ValueError)
+        # need inputs beyond macOS datagram limits, so they are simulated.
         if text == "[[]]":
             raise RecursionError("maximum recursion depth exceeded")
+        if text == "[[[]]]":
+            raise ValueError("Exceeds the limit for integer string conversion")
         return real_loads(text, *args, **kwargs)
 
     monkeypatch.setattr(engine_module.json, "loads", loads)

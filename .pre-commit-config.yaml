@@ -34,7 +34,7 @@ repos:
 
       - id: forbid-terms
         name: forbid drift terms
-        entry: bash -c '! find src/statemachine_engine -type f -name "*.py" ! -path "*/__pycache__/*" ! -path "*/node_modules/*" -print0 | xargs -0 grep -nE "backward.compat|pre.existing.fail"'
+        entry: bash -c '! find src/statemachine_engine -type f -name "*.py" ! -path "*/__pycache__/*" ! -path "*/node_modules/*" -print0 | xargs -0 grep -nE "backward.compat|pre.existing.fail|\bSHA\b"'
         language: system
         pass_filenames: false
         always_run: true

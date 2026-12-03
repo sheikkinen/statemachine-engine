@@ -300,12 +300,13 @@ class StateMachineEngine:
         self, event_type: str, payload: dict[str, Any] = _NO_PAYLOAD
     ) -> None:
         """Queue an event from any thread once execute_state_machine() runs."""
-        if self._loop is None:
+        loop = self._loop
+        if loop is None or not self.is_running:
             raise RuntimeError(
-                "post_threadsafe() called before execute_state_machine() started"
+                "post_threadsafe() requires a running execute_state_machine()"
             )
         event = self._make_event(event_type, payload)
-        self._loop.call_soon_threadsafe(self._inbox.put_nowait, event)
+        loop.call_soon_threadsafe(self._inbox.put_nowait, event)
 
     @staticmethod
     def _make_event(event_type: str, payload: Any) -> dict:
@@ -321,7 +322,7 @@ class StateMachineEngine:
         """Stop the main loop; the exit path in execute_state_machine() cleans up."""
         self.is_running = False
         if self._loop is None:
-            # Loop never started: nothing else will release the control socket.
+            # Loop not running: nothing else will release the control socket.
             self._cleanup_sockets()
 
     async def _check_control_socket(self) -> None:
@@ -367,15 +368,26 @@ class StateMachineEngine:
             )
             return None
 
+        try:
+            return self._normalize_socket_payload(event)
+        except Exception as e:
+            # 1.0.91 behaviour: a payload that fails normalization drops the event.
+            logger.debug(f"[{self.machine_name}] Control socket error: {e}")
+            return None
+
+    def _normalize_socket_payload(self, event: dict) -> dict:
+        """Auto-parse a JSON string payload to a dict (wire format only)."""
         event_type = event.get("type", "unknown")
         event_payload = event.get("payload", {})
 
-        # Auto-parse JSON string payloads to dicts
         if isinstance(event_payload, str):
             try:
-                event["payload"] = json.loads(event_payload)
+                event_payload = json.loads(event_payload)
+                event["payload"] = event_payload
+                # len() also rejects scalar payloads ("42"): 1.0.91 behaviour, test-pinned.
                 logger.debug(
-                    f"[{self.machine_name}] 📦 Parsed JSON payload for {event_type}"
+                    f"[{self.machine_name}] 📦 Parsed JSON payload: "
+                    f"{len(event_payload)} fields"
                 )
             except json.JSONDecodeError as e:
                 logger.warning(
@@ -436,6 +448,7 @@ class StateMachineEngine:
         try:
             await self._run_loop()
         finally:
+            self._loop = None
             self._cleanup_sockets()
             self._delete_machine_state()
 

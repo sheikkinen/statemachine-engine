@@ -230,7 +230,10 @@ async def test_stop_ends_loop_and_cleans_up_idempotently(tmp_path):
     await asyncio.wait_for(task, timeout=2)
     await eng.stop()
 
-    assert timeout_task.cancelled()
+    # _timeout_handler absorbs CancelledError, so the task ends done, not cancelled.
+    assert timeout_task.done()
+    assert eng.timeout_tasks == {}
+    assert eng.current_state == "waiting"
     assert not _socket_path(eng).exists()
 
 

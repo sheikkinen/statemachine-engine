@@ -298,3 +298,63 @@ async def test_post_without_payload_sends_empty_dict(tmp_path, monkeypatch):
     await _run_ticks(eng, monkeypatch, 1)
 
     assert eng.context["event_data"] == {"type": "go", "payload": {}}
+
+
+@pytest.mark.asyncio
+async def test_scalar_string_payload_datagram_dropped_as_before(tmp_path, monkeypatch):
+    """Review round 2 P2: socket string-payload parsing unchanged from 1.0.91."""
+    config = {
+        **CONFIG,
+        "transitions": [{"from": "waiting", "to": "completed", "event": "go"}],
+    }
+    eng = await _make_engine(tmp_path, config=config)
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    client.sendto(
+        json.dumps({"type": "go", "payload": "42"}).encode("utf-8"),
+        str(_socket_path(eng)),
+    )
+    client.close()
+
+    states = await _run_ticks(eng, monkeypatch, 1)
+
+    assert states == ["waiting"]
+    assert "event_data" not in eng.context
+
+
+async def _post_from_thread(eng) -> BaseException | None:
+    errors: list[BaseException] = []
+
+    def target():
+        try:
+            eng.post_threadsafe("go", {"text": "late"})
+        except BaseException as e:
+            errors.append(e)
+
+    t = threading.Thread(target=target)
+    t.start()
+    t.join()
+    return errors[0] if errors else None
+
+
+@pytest.mark.asyncio
+async def test_post_threadsafe_after_terminal_state_raises(tmp_path, monkeypatch):
+    """Review round 2 P3"""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    for event in ("go", "next", "finish"):
+        eng.post(event)
+    await _run_ticks(eng, monkeypatch, 10)
+    assert eng.current_state == "completed"
+
+    assert isinstance(await _post_from_thread(eng), RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_post_threadsafe_after_stop_raises(tmp_path):
+    """Review round 2 P3"""
+    eng = await _make_engine(tmp_path, control_socket=False)
+    task = asyncio.create_task(eng.execute_state_machine({}))
+    await asyncio.sleep(0.1)
+    await eng.stop()
+    await asyncio.wait_for(task, timeout=2)
+
+    assert isinstance(await _post_from_thread(eng), RuntimeError)

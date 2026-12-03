@@ -314,6 +314,28 @@ async def test_stop_before_first_turn_does_not_start_machine(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_reload_after_terminal_exit_runs_again(tmp_path):
+    """Review round 7 P1: load_config() after a finished run allows a new run."""
+    config = {
+        "initial_state": "waiting",
+        "events": {"finish": {}},
+        "transitions": [{"from": "waiting", "to": "completed", "event": "finish"}],
+        "actions": {},
+    }
+    eng = await _make_engine(tmp_path, config)
+    for _ in range(2):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        client.sendto(json.dumps({"type": "finish"}).encode(), str(_socket_path(eng)))
+        client.close()
+
+        await asyncio.wait_for(eng.execute_state_machine({}), timeout=5)
+
+        assert eng.current_state == "completed"
+        assert not _socket_path(eng).exists()
+        await eng.load_config(str(tmp_path / "machine.yaml"))
+
+
+@pytest.mark.asyncio
 async def test_stop_before_start_removes_control_socket(tmp_path):
     """AC-06"""
     eng = await _make_engine(tmp_path)

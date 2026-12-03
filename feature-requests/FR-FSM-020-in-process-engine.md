@@ -2,7 +2,7 @@
 
 **Priority:** MEDIUM
 **Type:** Enhancement
-**Status:** Phase 1 implemented (1.1.0, PR pending); Phase 2 in csap
+**Status:** Phase 1 implemented (1.1.0, PR #3); Phase 2 in csap. Judgement: `FR-FSM-020-in-process-engine.judgement.md`
 **Effort:** Phase 1 (this repo) 1–2 days; Phase 2 (csap consumer) 3–5 days plus verification
 **Requested:** 2026-12-03
 
@@ -104,9 +104,13 @@ engine.post_threadsafe("transcribed", {"text": "..."})  # from any thread (SDK c
 - The inbox is an `asyncio.Queue` created in `__init__` (no loop binding
   needed on Python ≥ 3.10).
 - `post_threadsafe` uses `loop.call_soon_threadsafe(inbox.put_nowait, …)`
-  on the loop captured when `execute_state_machine()` starts. Before that
-  it raises `RuntimeError` (a post before start is a host bug, not a
-  silent drop).
+  on the loop captured when `execute_state_machine()` starts. Before
+  start and after the loop exits (terminal state, `stop()`, exception)
+  it raises `RuntimeError` (a post with no consumer is a host bug, not
+  a silent drop).
+- Socket string-payload parsing is unchanged from 1.0.91, including
+  dropping scalar string payloads such as `"42"`; malformed datagrams
+  are logged and dropped.
 - `post()` called before start is allowed and queued; the first loop
   iteration picks it up.
 

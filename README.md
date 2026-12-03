@@ -920,8 +920,8 @@ asyncio.run(main())
 ```
 
 - `post()` may be called before or after `execute_state_machine()` starts.
-  `post_threadsafe()` (for other threads, e.g. SDK callbacks) works once it
-  has started and raises `RuntimeError` before.
+  `post_threadsafe()` (for other threads, e.g. SDK callbacks) works only
+  while it runs and raises `RuntimeError` before start and after exit.
 - `payload` must be a `dict`; omit it for an empty payload. Anything else,
   including `None`, raises `TypeError`.
 - Posted events are taken before socket events, one per loop pass, so a

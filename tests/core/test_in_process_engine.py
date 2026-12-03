@@ -271,6 +271,23 @@ async def test_loop_exception_still_cleans_up(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_startup_context_exception_still_cleans_up(tmp_path):
+    """Review round 4 P2: context setup runs inside the cleanup guard."""
+
+    class ReadOnly(dict):
+        def __setitem__(self, key, value):
+            raise RuntimeError("read-only context")
+
+    eng = await _make_engine(tmp_path)
+    with pytest.raises(RuntimeError, match="read-only"):
+        await eng.execute_state_machine(ReadOnly(host="x"))
+
+    assert not _socket_path(eng).exists()
+    with pytest.raises(RuntimeError):
+        eng.post_threadsafe("go", {"text": "late"})
+
+
+@pytest.mark.asyncio
 async def test_stop_before_start_removes_control_socket(tmp_path):
     """AC-06"""
     eng = await _make_engine(tmp_path)

@@ -38,8 +38,8 @@ amendments A-5 to A-11 below, made during PR #3 review.
   the cleanup guard (A-1, A-8).
 - A-11 (review 6) After a pre-start `stop()`, a scheduled
   `execute_state_machine()` returns without starting the machine (A-1).
-  `load_config()` re-arms the engine, so reload-and-run after an exit
-  works as in 1.0.91 (review 7).
+  `load_config()` after a terminal-state exit allows a new run, as in
+  1.0.91 (review 7).
 - Declined by the owner (review 4 P1): pinning the release tag to a
   given merge SHA. SHA/version pinning has created hard-to-trace
   dependencies and is blacklisted (forbid-terms hook, separate PR); not to be
@@ -58,3 +58,15 @@ amendments A-5 to A-11 below, made during PR #3 review.
   `origin/main` (review round 3 P3); the release
   workflow publishes to PyPI; AC-08 is checked only after the PyPI
   artifact exists.
+
+## Known limitations (review 8, non-blocking under the owner's bar)
+
+Bar: only a regression against 1.0.91 on realistic input, or a violated
+acceptance criterion, blocks merge. Review 8 found neither:
+
+- Reusing one engine instance after `stop()` (reload, then run again) is
+  not supported: the reloaded run returns without processing events, and
+  posts left from the previous run are not discarded. Create a new
+  engine instead.
+- Inbox-before-socket ordering is implemented and documented but has no
+  dedicated test.

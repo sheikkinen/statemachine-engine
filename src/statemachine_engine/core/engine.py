@@ -42,6 +42,9 @@ from ..utils.interpolation import interpolate_config, interpolate_value
 
 logger = logging.getLogger(__name__)
 
+# FR-FSM-020: distinguishes an omitted payload from an explicit None.
+_NO_PAYLOAD: Any = object()
+
 
 class EventSocketManager:
     """Manages Unix socket connection for real-time event emission"""
@@ -121,6 +124,8 @@ class StateMachineEngine:
         actions_root: str = None,
         event_socket_path: str = None,
         control_socket_prefix: str = None,
+        control_socket: bool = True,
+        services: dict[str, Any] | None = None,
     ):
         self.config = None
         self.current_state = None
@@ -138,6 +143,12 @@ class StateMachineEngine:
         self.control_socket: socket.socket | None = (
             None  # Control socket for receiving events
         )
+        self._control_socket_enabled = control_socket
+        self._services = services
+        # FR-FSM-020: in-process inbox for post()/post_threadsafe()
+        self._inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._shut_down = False
         self.is_running = True
         self.propagation_count = 0  # Track frequency of job context propagation
         self.timeout_tasks: dict[
@@ -177,8 +188,9 @@ class StateMachineEngine:
                 "machine_name", "unknown"
             )
 
-        # Create control socket for receiving events
-        self._create_control_socket()
+        if self._control_socket_enabled:
+            self._create_control_socket()
+        self._shut_down = False
 
         # Register actions
         await self._register_actions()
@@ -278,70 +290,150 @@ class StateMachineEngine:
             logger.error(f"[{self.machine_name}] Failed to create control socket: {e}")
             self.control_socket = None
 
+    def post(self, event_type: str, payload: dict[str, Any] = _NO_PAYLOAD) -> None:
+        """Queue an event from the engine's own event loop (FR-FSM-020).
+
+        Posted events are dispatched exactly like control-socket datagrams,
+        one per loop iteration, ahead of socket events.
+        """
+        self._inbox.put_nowait(self._make_event(event_type, payload))
+
+    def post_threadsafe(
+        self, event_type: str, payload: dict[str, Any] = _NO_PAYLOAD
+    ) -> None:
+        """Queue an event from any thread once execute_state_machine() runs."""
+        loop = self._loop
+        if loop is None or not self.is_running:
+            raise RuntimeError(
+                "post_threadsafe() requires a running execute_state_machine()"
+            )
+        event = self._make_event(event_type, payload)
+        loop.call_soon_threadsafe(self._inbox.put_nowait, event)
+
+    @staticmethod
+    def _make_event(event_type: str, payload: Any) -> dict:
+        if payload is _NO_PAYLOAD:
+            payload = {}
+        if not isinstance(payload, dict):
+            raise TypeError(
+                f"event payload must be a dict, got {type(payload).__name__}"
+            )
+        return {"type": event_type, "payload": payload}
+
+    async def stop(self) -> None:
+        """Stop the main loop; the exit path in execute_state_machine() cleans up."""
+        self.is_running = False
+        if self._loop is None and not self._shut_down:
+            # Loop never ran: nothing else will release the control socket.
+            self._cleanup_sockets()
+            self._shut_down = True
+
     async def _check_control_socket(self) -> None:
-        """Check for control events on Unix socket (non-blocking)"""
+        """Receive and dispatch at most one control-socket event."""
+        event = self._receive_socket_event()
+        if event is not None:
+            await self._dispatch_safely(event)
+
+    async def _check_events(self) -> None:
+        """Dispatch at most one event per iteration: inbox first, then socket."""
+        if not self._inbox.empty():
+            await self._dispatch_safely(self._inbox.get_nowait())
+        else:
+            await self._check_control_socket()
+
+    def _receive_socket_event(self) -> dict | None:
+        """Non-blocking read of one control-socket datagram.
+
+        Malformed input is logged and dropped; the loop keeps polling.
+        """
         if not self.control_socket:
-            return
+            return None
 
         try:
-            # Non-blocking receive
-            data, addr = self.control_socket.recvfrom(4096)
-            if data:
-                event = json.loads(data.decode("utf-8"))
-                event_type = event.get("type", "unknown")
-                event_payload = event.get("payload", {})
-
-                # Auto-parse JSON string payloads to dicts
-                if isinstance(event_payload, str):
-                    try:
-                        event_payload = json.loads(event_payload)
-                        event["payload"] = event_payload  # Update the event dict
-                        logger.debug(
-                            f"[{self.machine_name}] 📦 Parsed JSON payload: "
-                            f"{len(event_payload)} fields"
-                        )
-                    except json.JSONDecodeError as e:
-                        logger.warning(
-                            f"[{self.machine_name}] ⚠️  Invalid JSON payload for {event_type}: {e}. "
-                            f"Using empty dict. Raw: {str(event_payload)[:100]}..."
-                        )
-                        event_payload = {}
-                        event["payload"] = {}
-
-                # Log received message
-                logger.info(f"[{self.machine_name}] 📥 Received event: {event_type}")
-                logger.debug(f"[{self.machine_name}] 📥 Event payload: {event_payload}")
-
-                # Emit to activity log for UI
-                self._emit_realtime_event(
-                    "activity_log",
-                    {
-                        "message": f"📥 Received {event_type}",
-                        "level": "info",
-                        "type": event_type,
-                        "payload_keys": list(event_payload.keys())
-                        if isinstance(event_payload, dict)
-                        else [],
-                    },
-                )
-
-                # Handle different event types
-                # Store event data in context for actions to access
-                self.context["event_data"] = event
-
-                # NC-120: Promote event payload fields to durable context keys
-                self._apply_context_map(event_type, event)
-
-                # Process the actual event type received
-                await self.process_event(event_type)
-
+            data, _addr = self.control_socket.recvfrom(4096)
         except BlockingIOError:
-            # No data available, this is expected
-            pass
-        except json.JSONDecodeError as e:
-            logger.error(f"[{self.machine_name}] Invalid JSON in control event: {e}")
+            return None
         except Exception as e:
             logger.debug(f"[{self.machine_name}] Control socket error: {e}")
+            return None
+        if not data:
+            return None
+
+        try:
+            event = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError) as e:
+            logger.error(f"[{self.machine_name}] Invalid JSON in control event: {e}")
+            return None
+        if not isinstance(event, dict):
+            logger.error(
+                f"[{self.machine_name}] Control event is not a JSON object: "
+                f"{type(event).__name__}"
+            )
+            return None
+
+        try:
+            return self._normalize_socket_payload(event)
+        except Exception as e:
+            # 1.0.91 behaviour: a payload that fails normalization drops the event.
+            logger.debug(f"[{self.machine_name}] Control socket error: {e}")
+            return None
+
+    def _normalize_socket_payload(self, event: dict) -> dict:
+        """Auto-parse a JSON string payload to a dict (wire format only)."""
+        event_type = event.get("type", "unknown")
+        event_payload = event.get("payload", {})
+
+        if isinstance(event_payload, str):
+            try:
+                event_payload = json.loads(event_payload)
+                event["payload"] = event_payload
+                # len() also rejects scalar payloads ("42"): 1.0.91 behaviour, test-pinned.
+                logger.debug(
+                    f"[{self.machine_name}] 📦 Parsed JSON payload: "
+                    f"{len(event_payload)} fields"
+                )
+            except json.JSONDecodeError as e:
+                logger.warning(
+                    f"[{self.machine_name}] ⚠️  Invalid JSON payload for {event_type}: {e}. "
+                    f"Using empty dict. Raw: {str(event_payload)[:100]}..."
+                )
+                event["payload"] = {}
+
+        return event
+
+    async def _dispatch_safely(self, event: dict) -> None:
+        # Same broad catch the socket path always had; applies to posted events too.
+        try:
+            await self._dispatch_event(event)
+        except Exception as e:
+            logger.debug(f"[{self.machine_name}] Control socket error: {e}")
+
+    async def _dispatch_event(self, event: dict) -> None:
+        """Apply a decoded event: log, UI emit, event_data, context_map, transition."""
+        event_type = event.get("type", "unknown")
+        event_payload = event.get("payload", {})
+
+        logger.info(f"[{self.machine_name}] 📥 Received event: {event_type}")
+        logger.debug(f"[{self.machine_name}] 📥 Event payload: {event_payload}")
+
+        self._emit_realtime_event(
+            "activity_log",
+            {
+                "message": f"📥 Received {event_type}",
+                "level": "info",
+                "type": event_type,
+                "payload_keys": list(event_payload.keys())
+                if isinstance(event_payload, dict)
+                else [],
+            },
+        )
+
+        self.context["event_data"] = event
+
+        # NC-120: Promote event payload fields to durable context keys
+        self._apply_context_map(event_type, event)
+
+        await self.process_event(event_type)
 
     async def execute_state_machine(
         self, initial_context: dict[str, Any] = None
@@ -349,12 +441,23 @@ class StateMachineEngine:
         """Execute the state machine with given initial context"""
         if not self.config:
             raise RuntimeError("No configuration loaded. Call load_config() first.")
+        if self._shut_down:
+            # stop() ran before this task's first turn and already cleaned up.
+            return
 
-        self.context = initial_context or {}
+        try:
+            self._loop = asyncio.get_running_loop()
+            self.context = initial_context or {}
+            # Add machine name to context for actions to use
+            self.context["machine_name"] = self.machine_name
+            await self._run_loop()
+        finally:
+            self._loop = None
+            self._shut_down = True
+            self._cleanup_sockets()
+            self._delete_machine_state()
 
-        # Add machine name to context for actions to use
-        self.context["machine_name"] = self.machine_name
-
+    async def _run_loop(self) -> None:
         # Register machine in database
         self._update_machine_state(self.current_state)
 
@@ -370,8 +473,7 @@ class StateMachineEngine:
 
         # Main event loop
         while self.is_running:
-            # Check control socket for incoming events
-            await self._check_control_socket()
+            await self._check_events()
 
             # Check if we've reached a terminal state
             if self.current_state in ["stopped", "shutdown", "completed"]:
@@ -396,12 +498,6 @@ class StateMachineEngine:
                 await asyncio.sleep(0.5)  # 500ms when idle (reduces CPU usage)
             else:
                 await asyncio.sleep(0.05)  # 50ms when active (responsive)
-
-        # Cleanup on exit
-        self._cleanup_sockets()
-
-        # Remove machine from database when terminating
-        self._delete_machine_state()
 
     async def process_event(self, event: str, context: dict[str, Any] = None) -> bool:
         """Process an event and potentially transition to a new state"""
@@ -989,6 +1085,10 @@ class StateMachineEngine:
             # Add global config to context so actions can access configuration parameters
             self.context["config"] = self.config
 
+            # FR-FSM-020: host-provided in-process ports
+            if self._services is not None:
+                self.context["services"] = self._services
+
             # Reuse cached ActionLoader for this actions_root (never re-scan the filesystem)
             loader = get_action_loader(self.actions_root)
             action_class = loader.load_action_class(action_type)
@@ -1040,6 +1140,7 @@ class StateMachineEngine:
             try:
                 socket_path = f"{self.control_socket_prefix}-{self.machine_name}.sock"
                 self.control_socket.close()
+                self.control_socket = None
 
                 # Remove socket file
                 socket_path_obj = Path(socket_path)

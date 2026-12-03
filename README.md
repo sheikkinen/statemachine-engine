@@ -879,6 +879,60 @@ actions:
 Without `context_map`, `user_utterance` would be lost after any `speak_done` event
 overwrites `event_data`.
 
+## Embedding the Engine
+
+A host application can run the engine as an asyncio task in its own process
+and deliver events with a method call instead of a control-socket datagram.
+Posted events go through the same dispatch as datagrams (`event_data`,
+`context_map`, activity log), one event per loop iteration, ahead of socket
+events.
+
+```yaml
+# embedded.yaml
+initial_state: waiting
+events: [new_job]
+transitions:
+  - from: waiting
+    to: completed
+    event: new_job
+```
+
+```python
+import asyncio
+
+from statemachine_engine.core.engine import StateMachineEngine
+
+
+async def main():
+    engine = StateMachineEngine(
+        machine_name="embedded",
+        control_socket=False,  # no /tmp/statemachine-control-*.sock
+        services={"greeting": "hello"},  # actions read context["services"]
+    )
+    await engine.load_config("embedded.yaml")
+    engine.post("new_job", {"job_id": "42"})  # handled on the first loop pass
+    await engine.execute_state_machine()  # returns on the terminal state
+    print(engine.current_state, engine.context["event_data"])
+    # completed {'type': 'new_job', 'payload': {'job_id': '42'}}
+
+
+asyncio.run(main())
+```
+
+- `post()` may be called before or after `execute_state_machine()` starts.
+  `post_threadsafe()` (for other threads, e.g. SDK callbacks) works only
+  while it runs and raises `RuntimeError` before start and after exit.
+- `payload` must be a `dict`; omit it for an empty payload. Anything else,
+  including `None`, raises `TypeError`.
+- Posted events are taken before socket events, one per loop pass, so a
+  constant stream of posts delays socket events.
+- `control_socket=True` (the default) keeps the socket, so the CLI and
+  `send_event` work as before.
+- A long-running host calls `await engine.stop()` and then awaits the
+  `execute_state_machine()` task. Events still queued at that point are not
+  processed. Cleanup (control socket, timeout tasks) runs on stop, terminal
+  state, or an exception.
+
 ## Multi-Machine Setup
 
 State machines can communicate via events:

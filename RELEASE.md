@@ -14,11 +14,14 @@ This document describes how to create a new release of statemachine-engine.
 
 ### Automated Release (Recommended)
 
-1. **Create and push a version tag:**
+1. **After the release PR is merged, tag `origin/main` and push the tag:**
    ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+   scripts/tag-release.sh --dry-run   # check: version consistent, tag free
+   scripts/tag-release.sh
    ```
+   The script reads the version from `pyproject.toml` on `origin/main`,
+   checks it matches `__init__.py`, and refuses if the tag exists on a
+   different commit. Rerunning after success is a no-op.
 
 2. **GitHub Actions will automatically:**
    - Run tests on Python 3.10, 3.11, 3.12

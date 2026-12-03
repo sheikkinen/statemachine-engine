@@ -2,7 +2,7 @@
 
 **Priority:** MEDIUM
 **Type:** Enhancement
-**Status:** Proposed
+**Status:** Phase 1 implemented (1.1.0, PR #3); Phase 2 in csap. Judgement: `FR-FSM-020-in-process-engine.judgement.md`
 **Effort:** Phase 1 (this repo) 1–2 days; Phase 2 (csap consumer) 3–5 days plus verification
 **Requested:** 2026-12-03
 
@@ -82,6 +82,13 @@ Socket events and posted events both go through `_dispatch_event`, so a
 posted event produces exactly the context, logs and UI events a datagram
 does today.
 
+Exception handling stays as today and applies to both sources: the
+broad `except` in `_check_control_socket` currently also catches
+exceptions raised by `process_event` (logged at debug). That wrapper
+moves to the loop's call of `_dispatch_event`, so a posted event fails
+the same way a datagram does. Tightening that silent catch is out of
+scope (separate FR).
+
 ### 2. `post()` and `post_threadsafe()`
 
 ```python
@@ -90,12 +97,20 @@ engine.post_threadsafe("transcribed", {"text": "..."})  # from any thread (SDK c
 ```
 
 - The event dict has the wire shape `{"type": ..., "payload": ...}`.
+- `payload` must be a `dict`; omitting it means `{}`. Anything else,
+  including `None`, raises `TypeError` at the call. The JSON-string auto-parse is a wire-format
+  concern and stays in `_receive_socket_event` only (normalize at the
+  boundary).
 - The inbox is an `asyncio.Queue` created in `__init__` (no loop binding
   needed on Python ≥ 3.10).
 - `post_threadsafe` uses `loop.call_soon_threadsafe(inbox.put_nowait, …)`
-  on the loop captured when `execute_state_machine()` starts. Before that
-  it raises `RuntimeError` (a post before start is a host bug, not a
-  silent drop).
+  on the loop captured when `execute_state_machine()` starts. Before
+  start and after the loop exits (terminal state, `stop()`, exception)
+  it raises `RuntimeError` (a post with no consumer is a host bug, not
+  a silent drop).
+- Socket string-payload parsing is unchanged from 1.0.91, including
+  dropping scalar string payloads such as `"42"`; malformed datagrams
+  are logged and dropped.
 - `post()` called before start is allowed and queued; the first loop
   iteration picks it up.
 
@@ -109,7 +124,9 @@ FR-FSM-019 measurements). Keeping this identical is what makes Phase 2
 a behaviour-neutral move for csap; the latency gain belongs to Phase 3.
 
 Ordering between the two sources when both are enabled is: inbox first.
-This is documented, not promised to be FIFO across sources.
+This is documented, not promised to be FIFO across sources. A constant
+stream of posts delays socket events. Events still queued when the loop
+stops are not processed.
 
 ### 4. Optional control socket
 
@@ -130,10 +147,21 @@ change. Hosts put in-process ports there (csap: the bridge port and
 
 ### 6. `stop()`
 
-`async stop()`: sets `is_running = False`, lets the current iteration
-finish, then runs the existing exit path (`_cleanup_sockets`, which also
-cancels timeout tasks, and `_delete_machine_state`). It is idempotent.
-A host awaits the `execute_state_machine()` task after calling it.
+`async stop()`: sets `is_running = False` only. The loop exits at its
+next `while` check and `execute_state_machine()` runs the existing exit
+path (`_cleanup_sockets`, which also cancels timeout tasks, and
+`_delete_machine_state`). `stop()` never calls cleanup itself, so there
+is no double cleanup. It is idempotent. A host awaits the
+`execute_state_machine()` task after calling it.
+
+Today nothing sets `is_running = False` and the exit path is not in a
+`finally`: if the loop raises, the control socket file and timeout
+tasks leak. Phase 1 wraps the loop in `try/finally` so the exit path
+runs on terminal state, `stop()` and exception alike. Phase 2 (AC-13)
+depends on this.
+
+`stop()` before `execute_state_machine()` started (config loaded, loop
+never run) runs `_cleanup_sockets()` directly, since no loop will.
 
 ### 7. Non-goals in Phase 1
 
@@ -173,22 +201,24 @@ Recorded so the csap FR can cite it; implemented in the csap repo.
 
 ### Phase 1 (this repo, TDD: each test committed RED first)
 
-- [ ] AC-01: A posted event and the same event sent as a datagram produce
+- [x] AC-01: A posted event and the same event sent as a datagram produce
   the same transition, the same `context["event_data"]`, the same
   `context_map` promotion and the same `activity_log` realtime emit
   (one parametrized test over both sources).
-- [ ] AC-02: Two posted events are processed in post order, one per loop
+- [x] AC-02: Two posted events are processed in post order, one per loop
   iteration.
-- [ ] AC-03: `post_threadsafe` from a non-loop thread delivers the event;
+- [x] AC-03: `post_threadsafe` from a non-loop thread delivers the event;
   calling it before `execute_state_machine()` starts raises
-  `RuntimeError`.
-- [ ] AC-04: With `control_socket=False` no socket file is created and
+  `RuntimeError`; `post` with a non-dict payload raises `TypeError`.
+- [x] AC-04: With `control_socket=False` no socket file is created and
   the machine runs to a terminal state driven only by `post`.
-- [ ] AC-05: `context["services"]` is visible to a pluggable action and
+- [x] AC-05: `context["services"]` is visible to a pluggable action and
   is absent when no services were given.
-- [ ] AC-06: `stop()` ends the loop, cancels timeout tasks, removes the
-  control socket file when one exists, and is idempotent.
-- [ ] AC-07: Existing suite passes unchanged; the `statemachine` CLI
+- [x] AC-06: `stop()` ends the loop, cancels timeout tasks, removes the
+  control socket file when one exists, and is idempotent. The same
+  cleanup runs when the loop raises (try/finally) and when `stop()` is
+  called before the loop started.
+- [x] AC-07: Existing suite passes unchanged; the `statemachine` CLI
   needs no new flags and behaves as before.
 - [ ] AC-08: README gains an "Embedding the engine" section with a
   minimal host example; CHANGELOG entry; released as 1.1.0 on PyPI.
@@ -208,8 +238,14 @@ Recorded so the csap FR can cite it; implemented in the csap repo.
 - [ ] AC-12: Persona suite and the HP-35 black-box call pass on TEST; a
   load run at full pool size shows no audio underruns attributable to
   the change and per-worker memory no higher than before.
-- [ ] AC-13: An engine-task exception exits the worker process and the
-  supervisor respawns the slot (test with a deliberately failing action).
+- [ ] AC-13: When the engine task ends (terminal state or an exception
+  escaping `execute_state_machine`) the worker process exits and the
+  supervisor respawns the slot. Note: a failing *action* does not end
+  the task, because `_execute_pluggable_action` converts action
+  exceptions into an `error` event; the test must use an exception that
+  escapes the loop (e.g. `process_event` patched to fail on the startup
+  `start` event; failures during posted or socket dispatch are caught
+  and logged) and a terminal-state path.
 
 ## Alternatives Considered
 

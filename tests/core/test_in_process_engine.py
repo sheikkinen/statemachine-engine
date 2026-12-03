@@ -233,6 +233,28 @@ async def test_stop_ends_loop_and_cleans_up_idempotently(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_stop_after_exit_does_not_clean_up_again(tmp_path, monkeypatch):
+    """Review round 3 P2: cleanup runs exactly once."""
+    eng = await _make_engine(tmp_path)
+    calls = []
+    real_cleanup = eng._cleanup_sockets
+
+    def counting_cleanup():
+        calls.append(1)
+        real_cleanup()
+
+    monkeypatch.setattr(eng, "_cleanup_sockets", counting_cleanup)
+    task = asyncio.create_task(eng.execute_state_machine({}))
+    await asyncio.sleep(0.1)
+
+    await eng.stop()
+    await asyncio.wait_for(task, timeout=2)
+    await eng.stop()
+
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_loop_exception_still_cleans_up(tmp_path, monkeypatch):
     """AC-06: exit path runs in a finally."""
     eng = await _make_engine(tmp_path)
@@ -261,13 +283,25 @@ async def test_stop_before_start_removes_control_socket(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "datagram", [b"[1, 2]", b"\xff\xfe", b'"just a string"'], ids=["list", "utf8", "str"]
+    "datagram",
+    [b"[1, 2]", b"\xff\xfe", b'"just a string"', b"[[]]"],
+    ids=["list", "utf8", "str", "decoder-recursion"],
 )
 async def test_malformed_datagram_is_dropped_and_next_event_handled(
-    tmp_path, monkeypatch, datagram
+    tmp_path, monkeypatch, caplog, datagram
 ):
     """Review P1: receive boundary logs and continues, as before the split."""
     eng = await _make_engine(tmp_path)
+    real_loads = json.loads
+
+    def loads(text, *args, **kwargs):
+        # Deep nesting raises RecursionError, but macOS caps datagrams below
+        # the decoder's depth limit, so the decoder failure is simulated.
+        if text == "[[]]":
+            raise RecursionError("maximum recursion depth exceeded")
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(engine_module.json, "loads", loads)
     client = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     client.sendto(datagram, str(_socket_path(eng)))
     client.sendto(
@@ -279,6 +313,10 @@ async def test_malformed_datagram_is_dropped_and_next_event_handled(
     states = await _run_ticks(eng, monkeypatch, 2)
 
     assert states == ["waiting", "running"]
+    assert any(
+        r.levelname == "ERROR" and "control event" in r.getMessage().lower()
+        for r in caplog.records
+    )
 
 
 @pytest.mark.asyncio

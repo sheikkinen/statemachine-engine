@@ -16,14 +16,12 @@ This document describes how to create a new release of statemachine-engine.
 
 1. **After the release PR is merged, tag `origin/main` and push the tag:**
    ```bash
-   SHA=<merge commit of the release PR>
-   scripts/tag-release.sh "$SHA" --dry-run   # check only
-   scripts/tag-release.sh "$SHA"
+   scripts/tag-release.sh --dry-run   # check: version consistent, tag free
+   scripts/tag-release.sh
    ```
-   The script requires `$SHA` to be on `origin/main`, reads the version
-   from `pyproject.toml` at that commit, checks it matches `__init__.py`,
-   and refuses if the tag exists on a different commit. Commits added to
-   `main` later are never tagged. Rerunning after success is a no-op.
+   The script reads the version from `pyproject.toml` on `origin/main`,
+   checks it matches `__init__.py`, and refuses if the tag exists on a
+   different commit. Rerunning after success is a no-op.
 
 2. **GitHub Actions will automatically:**
    - Run tests on Python 3.10, 3.11, 3.12

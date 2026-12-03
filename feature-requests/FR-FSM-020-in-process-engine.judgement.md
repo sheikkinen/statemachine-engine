@@ -36,6 +36,8 @@ amendments A-5 to A-8 below, made during PR #3 review.
   (A-6); `stop()` after the loop exited does not run cleanup again (A-1).
 - A-10 (review 4) Context setup in `execute_state_machine()` runs inside
   the cleanup guard (A-1, A-8).
+- Declined by the owner (review 4 P1): pinning the release tag to a
+  given merge SHA. Out of FR scope; not to be re-raised in this PR.
 - Documented, not changed: inbox before socket (a constant post stream
   delays socket events); events still queued at loop exit are not processed.
 
@@ -45,7 +47,7 @@ amendments A-5 to A-8 below, made during PR #3 review.
   (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`, `90ce7ef`).
 - GATE-2 Existing suite passes with no edits to existing tests (AC-07).
 - GATE-3 The README "Embedding the Engine" example runs as written.
-- GATE-4 (post-merge) `scripts/tag-release.sh <merge-sha>` tags `v1.1.0`
-  on exactly that merge commit (review rounds 3-4); the release
+- GATE-4 (post-merge) `scripts/tag-release.sh` tags `v1.1.0` on
+  `origin/main` (review round 3 P3); the release
   workflow publishes to PyPI; AC-08 is checked only after the PyPI
   artifact exists.

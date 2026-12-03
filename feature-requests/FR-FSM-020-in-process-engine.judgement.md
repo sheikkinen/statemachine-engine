@@ -38,6 +38,8 @@ amendments A-5 to A-11 below, made during PR #3 review.
   the cleanup guard (A-1, A-8).
 - A-11 (review 6) After a pre-start `stop()`, a scheduled
   `execute_state_machine()` returns without starting the machine (A-1).
+  `load_config()` re-arms the engine, so reload-and-run after an exit
+  works as in 1.0.91 (review 7).
 - Declined by the owner (review 4 P1): pinning the release tag to a
   given merge SHA. SHA/version pinning has created hard-to-trace
   dependencies and is blacklisted (forbid-terms hook, separate PR); not to be
@@ -49,7 +51,7 @@ amendments A-5 to A-11 below, made during PR #3 review.
 ## Gates
 
 - GATE-1 Each behaviour has a failing test committed before its fix
-  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`, `90ce7ef`, `b871854`, `9aac988`).
+  (`git log`: RED commits `ee3c3ab`, `10f2f5a`, `40b36b7`, `b59ca7a`, `90ce7ef`, `b871854`, `9aac988`, `2792140`).
 - GATE-2 Existing suite passes with no edits to existing tests (AC-07).
 - GATE-3 The README "Embedding the Engine" example runs as written.
 - GATE-4 (post-merge) `scripts/tag-release.sh` tags `v1.1.0` on

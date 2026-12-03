@@ -190,6 +190,7 @@ class StateMachineEngine:
 
         if self._control_socket_enabled:
             self._create_control_socket()
+        self._shut_down = False
 
         # Register actions
         await self._register_actions()

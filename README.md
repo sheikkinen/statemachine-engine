@@ -933,6 +933,9 @@ asyncio.run(main())
   processed. Cleanup (control socket, timeout tasks) runs on stop, terminal
   state, or an exception.
 
+A runnable keyboard-driven example using `post_threadsafe()`, `services` and
+`stop()` is in [examples/in_process_cli](examples/in_process_cli/README.md).
+
 ## Multi-Machine Setup
 
 State machines can communicate via events:

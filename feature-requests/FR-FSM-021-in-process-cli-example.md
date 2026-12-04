@@ -2,7 +2,7 @@
 
 **Priority:** LOW
 **Type:** Feature
-**Status:** Implemented (PR pending)
+**Status:** Done (merged, PR #6)
 **Effort:** 0.5 day
 **Requested:** 2026-12-03
 

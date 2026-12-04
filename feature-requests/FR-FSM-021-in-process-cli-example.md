@@ -2,7 +2,7 @@
 
 **Priority:** LOW
 **Type:** Feature
-**Status:** Judged (scope frozen)
+**Status:** Implemented (PR pending)
 **Effort:** 0.5 day
 **Requested:** 2026-12-03
 
@@ -91,39 +91,43 @@ bye
 reader thread and the engine cannot interleave.)
 
 An event with no transition from the current state (`lock` while open)
-prints nothing on stdout; the engine's existing warning goes to stderr.
+prints nothing.
+
+The host sets the `statemachine_engine` logger to `ERROR`. Without it,
+Python prints the engine's warnings to stderr, and with no monitoring
+socket listening the engine warns several times per state change,
+burying the door's output in a terminal.
 
 ## Acceptance Criteria
 
 TDD: the test is committed failing before the example exists.
 
-- [ ] AC-01: `tests/examples/test_in_process_cli.py` runs `app.py` as a
+- [x] AC-01: `tests/examples/test_in_process_cli.py` runs `app.py` as a
   subprocess (`sys.executable`, temporary working directory) with stdin
   `open\nclose\nlock\nquit\n` and asserts exit code 0 and that stdout
   contains, in order, `door is open`, `door is closed`, `door is
   locked`, and ends with `bye`. (The opening `door is closed` is not
   asserted: with piped input the first command can arrive before the
   engine's first pass, which then skips the initial state's action.)
-- [ ] AC-02: Same test with stdin that ends without `quit` (EOF):
+- [x] AC-02: Same test with stdin that ends without `quit` (EOF):
   exit code 0, last line `bye`.
-- [ ] AC-03: No file matching `/tmp/statemachine-control-door*.sock`
+- [x] AC-03: No file matching `/tmp/statemachine-control-door*.sock`
   exists after either run.
-- [ ] AC-04: The app uses only the public 1.1.0 API (`post_threadsafe`,
+- [x] AC-04: The app uses only the public 1.1.0 API (`post_threadsafe`,
   `control_socket`, `services`, `stop`, `execute_state_machine`); no
   engine changes.
-- [ ] AC-05: `examples/in_process_cli/README.md` explains how to run it
+- [x] AC-05: `examples/in_process_cli/README.md` explains how to run it
   and which API each part demonstrates; the README "Embedding the
   Engine" section links to it.
-- [ ] AC-06: CHANGELOG "Unreleased" entry. No version bump: examples
+- [x] AC-06: CHANGELOG "Unreleased" entry. No version bump: examples
   are not part of the published package.
 
 ## Non-goals
 
 - No engine changes. If the example exposes an engine bug, it becomes
   its own FR.
-- No web UI, database or multi-machine features. The engine still
-  writes its machine state to `data/pipeline.db` in the working
-  directory, as for every run; the README says so.
+- No web UI, database or multi-machine features. (A run leaves no
+  files in the working directory.)
 - No command history, help screen or argument parsing.
 
 ## Alternatives Considered
@@ -137,6 +141,15 @@ TDD: the test is committed failing before the example exists.
 - **Read stdin with `run_in_executor` instead of a thread:** simpler,
   but then the example would use `post()` and not show
   `post_threadsafe()`, the part hosts with SDK callbacks need.
+
+## Implementation Status
+
+- RED `a7fdc29`: `tests/examples/test_in_process_cli.py` (AC-01..03).
+- GREEN: `examples/in_process_cli/` (app.py, door.yaml,
+  actions/say_action.py, README.md); README link; CHANGELOG.
+- Decision: host quiets engine warnings (see Host). The repeated
+  "socket not connected" warnings when nothing is monitoring are engine
+  behaviour; out of scope here.
 
 ## Related
 

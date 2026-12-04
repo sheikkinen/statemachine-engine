@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **FR-FSM-021 In-process CLI example** (`examples/in_process_cli/`): a door
+  machine driven from the keyboard in one process, showing
+  `post_threadsafe()`, `services` and `stop()`. Tested in
+  `tests/examples/test_in_process_cli.py`. Examples are not packaged; no
+  version bump.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

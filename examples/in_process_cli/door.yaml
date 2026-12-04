@@ -1,0 +1,50 @@
+# FR-FSM-021: a door driven from the keyboard, in-process.
+metadata:
+  name: "Door"
+  machine_name: door
+
+initial_state: closed
+
+states:
+  - closed
+  - open
+  - locked
+  - stopped
+
+events:
+  - open
+  - close
+  - lock
+  - unlock
+  - quit
+
+transitions:
+  - from: closed
+    to: open
+    event: open
+  - from: open
+    to: closed
+    event: close
+  - from: closed
+    to: locked
+    event: lock
+  - from: locked
+    to: closed
+    event: unlock
+  - from: "*"
+    to: stopped
+    event: quit
+
+actions:
+  closed:
+    - type: say
+      params:
+        message: "door is {current_state}"
+  open:
+    - type: say
+      params:
+        message: "door is {current_state}"
+  locked:
+    - type: say
+      params:
+        message: "door is {current_state}"

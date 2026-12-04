@@ -2,7 +2,7 @@
 
 **Priority:** MEDIUM
 **Type:** Enhancement
-**Status:** Phase 1 implemented (1.1.0, PR #3); Phase 2 in csap. Judgement: `FR-FSM-020-in-process-engine.judgement.md`
+**Status:** Phase 1 released (1.1.0 on PyPI, PR #3); Phase 2 in csap. Judgement: `FR-FSM-020-in-process-engine.judgement.md`
 **Effort:** Phase 1 (this repo) 1–2 days; Phase 2 (csap consumer) 3–5 days plus verification
 **Requested:** 2026-12-03
 
@@ -220,7 +220,7 @@ Recorded so the csap FR can cite it; implemented in the csap repo.
   called before the loop started.
 - [x] AC-07: Existing suite passes unchanged; the `statemachine` CLI
   needs no new flags and behaves as before.
-- [ ] AC-08: README gains an "Embedding the engine" section with a
+- [x] AC-08: README gains an "Embedding the engine" section with a
   minimal host example; CHANGELOG entry; released as 1.1.0 on PyPI.
 
 ### Phase 2 (csap, verified in the csap FR)
